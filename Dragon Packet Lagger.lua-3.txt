@@ -1,0 +1,1088 @@
+-- Clean by Prince Bot
+
+local Players      = game:GetService("Players")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RS           = game:GetService("ReplicatedStorage")
+local RunService   = game:GetService("RunService")
+local HttpService  = game:GetService("HttpService")
+
+local LP = Players.LocalPlayer
+
+local Event = nil
+task.spawn(function()
+    local ok, net = pcall(function()
+        local pkgs = RS:WaitForChild("Packages", 5)
+        return pkgs and pkgs:WaitForChild("Net", 5)
+    end)
+    if ok and net then
+        local kids = net:GetChildren()
+        Event = kids[6]
+        if Event then return end
+    end
+
+    local tries, pkgs = 0, nil
+    while tries < 12 do
+        local ok2, found = pcall(function() return RS:FindFirstChild("Packages") end)
+        if ok2 and found then pkgs = found; break end
+        tries += 1
+        task.wait(0.4)
+    end
+    if not pkgs then return end
+
+    local netObj = pkgs:FindFirstChild("Net")
+    if not netObj then
+        task.wait(4)
+        netObj = pkgs:FindFirstChild("Net")
+    end
+    if not netObj then return end
+
+    local ok3, found3 = pcall(function() return netObj:GetChildren()[6] end)
+    if ok3 then Event = found3 end
+end)
+
+pcall(function()
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then
+        for _, n in ipairs({"SplunkyPacket","S2JRHub","S2HubGui","SunburnAutoSteal_UI","DragonPacket","DragonHub"}) do
+            local old = pg:FindFirstChild(n)
+            if old then old:Destroy() end
+        end
+    end
+    if gethui then
+        for _, g in ipairs(gethui():GetChildren()) do
+            if g.Name == "SplunkyPacket" or g.Name == "DragonPacket" or g.Name == "DragonHub" or g.Name == "S2JRHub" then
+                g:Destroy()
+            end
+        end
+    end
+end)
+
+local lagging         = false
+local lagThread       = nil
+local intensity       = 14978
+local toggleKey       = Enum.KeyCode.LeftControl
+local toggleKeyName   = "LT"
+local listeningForKey = false
+local walking         = false
+local walkThread      = nil
+local autoStealOn     = false
+local isCollapsed     = false
+local clickLock       = false
+local isAnimating     = false
+
+local runToken  = 0
+local runClock  = 0
+local timeLimit = 0
+
+local W      = 270
+local H_FULL = 286
+local H_MINI = 72
+
+local BG      = Color3.fromRGB(20, 20, 24)
+local PANEL   = Color3.fromRGB(30, 30, 36)
+local INPUT   = Color3.fromRGB(40, 40, 48)
+local WHITE   = Color3.fromRGB(245, 245, 250)
+local GRAY    = Color3.fromRGB(150, 150, 165)
+local RED     = Color3.fromRGB(230, 55, 55)
+local GREEN   = Color3.fromRGB(55, 205, 95)
+local LINE    = Color3.fromRGB(55, 55, 65)
+
+local function createOverheadTag(char)
+    if not char then return end
+    local head = char:FindFirstChild("Head")
+    if not head then return end
+
+    local old = head:FindFirstChild("DragonLeakTag")
+    if old then old:Destroy() end
+
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "DragonLeakTag"
+    bb.Size = UDim2.fromOffset(300, 42)
+    bb.StudsOffset = Vector3.new(0, 2.7, 0)
+    bb.AlwaysOnTop = true
+    bb.MaxDistance = 90
+    bb.Parent = head
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.fromScale(1, 1)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = "LEAK BY PRINCE"
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 16
+    lbl.TextColor3 = Color3.fromRGB(255, 40, 40)
+    lbl.TextStrokeTransparency = 0.25
+    lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    lbl.Parent = bb
+
+    task.spawn(function()
+        local t = 0
+        while bb.Parent and lbl.Parent do
+            t = t + 0.05
+            local r = math.abs(math.sin(t))
+            local g = math.abs(math.sin(t + 2.094))
+            local b = math.abs(math.sin(t + 4.188))
+            lbl.TextColor3 = Color3.new(r, g, b)
+            task.wait(0.03)
+        end
+    end)
+end
+
+local function onChar(char)
+    task.wait(0.35)
+    createOverheadTag(char)
+end
+if LP.Character then onChar(LP.Character) end
+LP.CharacterAdded:Connect(onChar)
+
+local Steal = {
+    AutoStealEnabled = false,
+    StealRadius = 61,
+    StealDuration = 1.3,
+    StealDelay = 0.25,
+    Mode = "V1",
+    TriggerRadius = 14,
+    Data = {}
+}
+
+local isStealing = false
+local autoGrabSetDelayRadius = 9
+local autoGrabStopTime = 0.96
+local Conns = { autoSteal = nil }
+
+local function isMyPlotByName(plotName)
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return false end
+    local plot = plots:FindFirstChild(plotName)
+    if not plot then return false end
+    local sign = plot:FindFirstChild("PlotSign")
+    if sign then
+        local yb = sign:FindFirstChild("YourBase")
+        if yb and yb:IsA("BillboardGui") then
+            return yb.Enabled == true
+        end
+    end
+    return false
+end
+
+local function findNearestPrompt()
+    local char = LP.Character
+    if not char then return nil, nil end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return nil, nil end
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return nil, nil end
+
+    local nearestPrompt, nearestDist, nearestName = nil, math.huge, nil
+
+    for _, plot in ipairs(plots:GetChildren()) do
+        if isMyPlotByName(plot.Name) then continue end
+        local pods = plot:FindFirstChild("AnimalPodiums")
+        if not pods then continue end
+        for _, pod in ipairs(pods:GetChildren()) do
+            pcall(function()
+                local base = pod:FindFirstChild("Base")
+                local spawn = base and base:FindFirstChild("Spawn")
+                if spawn then
+                    local dist = (spawn.Position - root.Position).Magnitude
+                    local maxDetectDist = (Steal.Mode == "V2") and Steal.TriggerRadius or Steal.StealRadius
+                    if dist < nearestDist and dist <= maxDetectDist then
+                        local att = spawn:FindFirstChild("PromptAttachment")
+                        if att then
+                            for _, child in ipairs(att:GetChildren()) do
+                                if child:IsA("ProximityPrompt") and child.ActionText and child.ActionText:find("Steal") then
+                                    nearestPrompt = child
+                                    nearestDist = dist
+                                    nearestName = pod.Name
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+    end
+
+    return nearestPrompt, nearestName
+end
+
+local function executeSteal(prompt, podName)
+    if isStealing then return end
+
+    if not Steal.Data[prompt] then
+        Steal.Data[prompt] = { hold = {}, trigger = {}, ready = true }
+        pcall(function()
+            if getconnections then
+                for _, c in ipairs(getconnections(prompt.PromptButtonHoldBegan)) do
+                    if c.Function then table.insert(Steal.Data[prompt].hold, c.Function) end
+                end
+                for _, c in ipairs(getconnections(prompt.Triggered)) do
+                    if c.Function then table.insert(Steal.Data[prompt].trigger, c.Function) end
+                end
+            end
+        end)
+    end
+
+    local data = Steal.Data[prompt]
+    if not data.ready then return end
+    data.ready = false
+    isStealing = true
+
+    task.spawn(function()
+        for _, f in ipairs(data.hold) do task.spawn(f) end
+
+        local startTime = tick()
+        local duration = Steal.StealDuration
+        local promptFired = false
+
+        while isStealing and Steal.AutoStealEnabled do
+            local elapsed = tick() - startTime
+            if elapsed >= autoGrabStopTime then break end
+            if not prompt.Parent or not prompt.Parent.Parent then break end
+            local char = LP.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp and (hrp.Position - prompt.Parent.Parent.Position).Magnitude > Steal.StealRadius then
+                break
+            end
+            task.wait()
+        end
+
+        local phase2Timeout = math.max(2.99 - autoGrabStopTime - math.max(duration - autoGrabStopTime, 0), 0.05)
+        local phase2Start = tick()
+
+        while isStealing and Steal.AutoStealEnabled do
+            if tick() - phase2Start >= phase2Timeout then
+                data.ready = true
+                isStealing = false
+                task.wait()
+                local newPrompt, newName = findNearestPrompt()
+                if newPrompt then executeSteal(newPrompt, newName) end
+                return
+            end
+            if not prompt.Parent or not prompt.Parent.Parent then
+                isStealing = false
+                data.ready = true
+                return
+            end
+            local char = LP.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local dist = (hrp.Position - prompt.Parent.Parent.Position).Magnitude
+                if dist <= autoGrabSetDelayRadius then
+                    break
+                elseif dist > Steal.StealRadius then
+                    isStealing = false
+                    data.ready = true
+                    return
+                end
+            end
+            task.wait()
+        end
+
+        if isStealing and Steal.AutoStealEnabled then
+            local fillStart = tick()
+            local fillDuration = math.max(duration - autoGrabStopTime, 0.05)
+            while true do
+                local fp = math.clamp((tick() - fillStart) / fillDuration, 0, 1)
+                if fp >= 1 and not promptFired then
+                    promptFired = true
+                    pcall(function()
+                        for _, f in ipairs(data.trigger) do task.spawn(f) end
+                        local remote = RS:FindFirstChild("StealAnimal")
+                        if remote and podName then remote:FireServer(podName) end
+                        if prompt then prompt:Fire() end
+                    end)
+                    break
+                end
+                task.wait()
+            end
+        end
+
+        data.ready = true
+        isStealing = false
+    end)
+end
+
+local function startAutoSteal()
+    if Conns.autoSteal then return end
+    Conns.autoSteal = RunService.Heartbeat:Connect(function()
+        if not Steal.AutoStealEnabled or isStealing then return end
+        local p, n = findNearestPrompt()
+        if p then executeSteal(p, n) end
+    end)
+end
+
+local function stopAutoSteal()
+    if Conns.autoSteal then
+        Conns.autoSteal:Disconnect()
+        Conns.autoSteal = nil
+    end
+    isStealing = false
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DragonPacket"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+pcall(function() if gethui then gui.Parent = gethui() end end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local function corner(o, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r)
+    c.Parent = o
+    return c
+end
+
+local function stroke(o, col, th, tr)
+    local s = Instance.new("UIStroke")
+    s.Color = col or LINE
+    s.Thickness = th or 1
+    s.Transparency = tr or 0.4
+    s.Parent = o
+    return s
+end
+
+local function thinLine(parent, y)
+    local l = Instance.new("Frame")
+    l.Size = UDim2.new(1, -24, 0, 1)
+    l.Position = UDim2.fromOffset(12, y)
+    l.BackgroundColor3 = LINE
+    l.BackgroundTransparency = 0.55
+    l.BorderSizePixel = 0
+    l.ZIndex = 8
+    l.Parent = parent
+    return l
+end
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.fromOffset(W, H_FULL)
+Main.AnchorPoint = Vector2.new(0.5, 0)
+Main.Position = UDim2.new(0.5, 0, 0.28, 0)
+Main.BackgroundColor3 = BG
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Main.Active = true
+Main.Parent = gui
+corner(Main, 12)
+stroke(Main, Color3.fromRGB(48, 48, 58), 1, 0.2)
+
+local header = Instance.new("Frame")
+header.Name = "Header"
+header.Size = UDim2.new(1, 0, 0, 36)
+header.BackgroundTransparency = 1
+header.ZIndex = 20
+header.Parent = Main
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Name = "Title"
+titleLbl.BackgroundTransparency = 1
+titleLbl.Position = UDim2.fromOffset(12, 6)
+titleLbl.Size = UDim2.fromOffset(160, 16)
+titleLbl.Text = "DRAGON PACKET"
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 13
+titleLbl.TextColor3 = WHITE
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.ZIndex = 21
+titleLbl.Parent = header
+
+local helloLbl = Instance.new("TextLabel")
+helloLbl.Name = "Hello"
+helloLbl.BackgroundTransparency = 1
+helloLbl.Position = UDim2.fromOffset(12, 21)
+helloLbl.Size = UDim2.fromOffset(50, 12)
+helloLbl.Text = "hello"
+helloLbl.Font = Enum.Font.Gotham
+helloLbl.TextSize = 10
+helloLbl.TextColor3 = GRAY
+helloLbl.TextXAlignment = Enum.TextXAlignment.Left
+helloLbl.ZIndex = 21
+helloLbl.Parent = header
+
+local minBtn = Instance.new("TextButton")
+minBtn.Name = "MinBtn"
+minBtn.Size = UDim2.fromOffset(20, 20)
+minBtn.Position = UDim2.new(1, -48, 0, 8)
+minBtn.BackgroundColor3 = INPUT
+minBtn.Text = "−"
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 13
+minBtn.TextColor3 = GRAY
+minBtn.AutoButtonColor = false
+minBtn.ZIndex = 22
+minBtn.Parent = header
+corner(minBtn, 5)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseBtn"
+closeBtn.Size = UDim2.fromOffset(20, 20)
+closeBtn.Position = UDim2.new(1, -24, 0, 8)
+closeBtn.BackgroundColor3 = INPUT
+closeBtn.Text = "×"
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.TextColor3 = GRAY
+closeBtn.AutoButtonColor = false
+closeBtn.ZIndex = 22
+closeBtn.Parent = header
+corner(closeBtn, 5)
+
+thinLine(Main, 36)
+
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Position = UDim2.fromOffset(0, 38)
+content.Size = UDim2.new(1, 0, 1, -38)
+content.BackgroundTransparency = 1
+content.ZIndex = 5
+content.Parent = Main
+
+local ActivateBtn = Instance.new("TextButton")
+ActivateBtn.Name = "ActivateBtn"
+ActivateBtn.Size = UDim2.new(1, -24, 0, 36)
+ActivateBtn.Position = UDim2.fromOffset(12, 6)
+ActivateBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+ActivateBtn.Text = ""
+ActivateBtn.AutoButtonColor = false
+ActivateBtn.ZIndex = 6
+ActivateBtn.Parent = content
+corner(ActivateBtn, 9)
+stroke(ActivateBtn, Color3.fromRGB(55, 55, 65), 1, 0.25)
+
+local actDot = Instance.new("Frame")
+actDot.Size = UDim2.fromOffset(7, 7)
+actDot.Position = UDim2.fromOffset(12, 14.5)
+actDot.BackgroundColor3 = RED
+actDot.BorderSizePixel = 0
+actDot.ZIndex = 7
+actDot.Parent = ActivateBtn
+corner(actDot, 4)
+
+local actLbl = Instance.new("TextLabel")
+actLbl.BackgroundTransparency = 1
+actLbl.Position = UDim2.fromOffset(28, 0)
+actLbl.Size = UDim2.new(1, -36, 1, 0)
+actLbl.Text = "ACTIVATE"
+actLbl.Font = Enum.Font.GothamBold
+actLbl.TextSize = 13
+actLbl.TextColor3 = WHITE
+actLbl.TextXAlignment = Enum.TextXAlignment.Left
+actLbl.ZIndex = 7
+actLbl.Parent = ActivateBtn
+
+thinLine(content, 48)
+
+local powerRow = Instance.new("Frame")
+powerRow.Name = "PowerRow"
+powerRow.Size = UDim2.new(1, -24, 0, 34)
+powerRow.Position = UDim2.fromOffset(12, 54)
+powerRow.BackgroundColor3 = PANEL
+powerRow.BorderSizePixel = 0
+powerRow.ZIndex = 6
+powerRow.Parent = content
+corner(powerRow, 8)
+
+local powerTitle = Instance.new("TextLabel")
+powerTitle.BackgroundTransparency = 1
+powerTitle.Position = UDim2.fromOffset(10, 0)
+powerTitle.Size = UDim2.fromOffset(50, 34)
+powerTitle.Text = "POWER"
+powerTitle.Font = Enum.Font.GothamBold
+powerTitle.TextSize = 11
+powerTitle.TextColor3 = GRAY
+powerTitle.TextXAlignment = Enum.TextXAlignment.Left
+powerTitle.ZIndex = 7
+powerTitle.Parent = powerRow
+
+local powerMinus = Instance.new("TextButton")
+powerMinus.Size = UDim2.fromOffset(22, 20)
+powerMinus.Position = UDim2.fromOffset(64, 7)
+powerMinus.BackgroundColor3 = INPUT
+powerMinus.Text = "−"
+powerMinus.Font = Enum.Font.GothamBold
+powerMinus.TextSize = 13
+powerMinus.TextColor3 = WHITE
+powerMinus.AutoButtonColor = false
+powerMinus.ZIndex = 7
+powerMinus.Parent = powerRow
+corner(powerMinus, 4)
+
+local PowerBox = Instance.new("TextBox")
+PowerBox.Name = "PowerBox"
+PowerBox.Size = UDim2.fromOffset(64, 20)
+PowerBox.Position = UDim2.fromOffset(90, 7)
+PowerBox.BackgroundColor3 = INPUT
+PowerBox.Text = "14978"
+PowerBox.Font = Enum.Font.GothamBold
+PowerBox.TextSize = 12
+PowerBox.TextColor3 = WHITE
+PowerBox.TextXAlignment = Enum.TextXAlignment.Center
+PowerBox.ClearTextOnFocus = false
+PowerBox.ZIndex = 7
+PowerBox.Parent = powerRow
+corner(PowerBox, 4)
+
+local powerPlus = Instance.new("TextButton")
+powerPlus.Size = UDim2.fromOffset(22, 20)
+powerPlus.Position = UDim2.fromOffset(158, 7)
+powerPlus.BackgroundColor3 = INPUT
+powerPlus.Text = "+"
+powerPlus.Font = Enum.Font.GothamBold
+powerPlus.TextSize = 13
+powerPlus.TextColor3 = WHITE
+powerPlus.AutoButtonColor = false
+powerPlus.ZIndex = 7
+powerPlus.Parent = powerRow
+corner(powerPlus, 4)
+
+local powerPct = Instance.new("TextLabel")
+powerPct.BackgroundTransparency = 1
+powerPct.Position = UDim2.new(1, -38, 0, 0)
+powerPct.Size = UDim2.fromOffset(32, 34)
+powerPct.Text = "0%"
+powerPct.Font = Enum.Font.GothamBold
+powerPct.TextSize = 11
+powerPct.TextColor3 = GRAY
+powerPct.TextXAlignment = Enum.TextXAlignment.Right
+powerPct.ZIndex = 7
+powerPct.Parent = powerRow
+
+thinLine(content, 94)
+
+local keyRow = Instance.new("Frame")
+keyRow.Name = "KeyRow"
+keyRow.Size = UDim2.new(1, -24, 0, 30)
+keyRow.Position = UDim2.fromOffset(12, 100)
+keyRow.BackgroundColor3 = PANEL
+keyRow.BorderSizePixel = 0
+keyRow.ZIndex = 6
+keyRow.Parent = content
+corner(keyRow, 8)
+
+local keyTitle = Instance.new("TextLabel")
+keyTitle.BackgroundTransparency = 1
+keyTitle.Position = UDim2.fromOffset(10, 0)
+keyTitle.Size = UDim2.fromOffset(60, 30)
+keyTitle.Text = "KEYBIND"
+keyTitle.Font = Enum.Font.GothamBold
+keyTitle.TextSize = 11
+keyTitle.TextColor3 = GRAY
+keyTitle.TextXAlignment = Enum.TextXAlignment.Left
+keyTitle.ZIndex = 7
+keyTitle.Parent = keyRow
+
+local KeyBtn = Instance.new("TextButton")
+KeyBtn.Name = "KeyBtn"
+KeyBtn.Size = UDim2.fromOffset(78, 20)
+KeyBtn.Position = UDim2.new(1, -90, 0, 5)
+KeyBtn.BackgroundColor3 = INPUT
+KeyBtn.Text = "LT"
+KeyBtn.Font = Enum.Font.GothamBold
+KeyBtn.TextSize = 12
+KeyBtn.TextColor3 = WHITE
+KeyBtn.AutoButtonColor = false
+KeyBtn.ZIndex = 7
+KeyBtn.Parent = keyRow
+corner(KeyBtn, 4)
+
+thinLine(content, 136)
+
+local walkRow = Instance.new("Frame")
+walkRow.Name = "WalkRow"
+walkRow.Size = UDim2.new(1, -24, 0, 52)
+walkRow.Position = UDim2.fromOffset(12, 142)
+walkRow.BackgroundColor3 = PANEL
+walkRow.BorderSizePixel = 0
+walkRow.ZIndex = 6
+walkRow.Parent = content
+corner(walkRow, 8)
+
+local walkTitle = Instance.new("TextLabel")
+walkTitle.BackgroundTransparency = 1
+walkTitle.Position = UDim2.fromOffset(10, 4)
+walkTitle.Size = UDim2.fromOffset(100, 16)
+walkTitle.Text = "CFRAME WALK"
+walkTitle.Font = Enum.Font.GothamBold
+walkTitle.TextSize = 11
+walkTitle.TextColor3 = GRAY
+walkTitle.TextXAlignment = Enum.TextXAlignment.Left
+walkTitle.ZIndex = 7
+walkTitle.Parent = walkRow
+
+local WalkBtn = Instance.new("TextButton")
+WalkBtn.Name = "WalkBtn"
+WalkBtn.Size = UDim2.fromOffset(44, 16)
+WalkBtn.Position = UDim2.new(1, -54, 0, 5)
+WalkBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 56)
+WalkBtn.Text = "OFF"
+WalkBtn.Font = Enum.Font.GothamBold
+WalkBtn.TextSize = 10
+WalkBtn.TextColor3 = WHITE
+WalkBtn.AutoButtonColor = false
+WalkBtn.ZIndex = 7
+WalkBtn.Parent = walkRow
+corner(WalkBtn, 4)
+
+local studsLbl = Instance.new("TextLabel")
+studsLbl.BackgroundTransparency = 1
+studsLbl.Position = UDim2.fromOffset(10, 28)
+studsLbl.Size = UDim2.fromOffset(36, 16)
+studsLbl.Text = "Studs"
+studsLbl.Font = Enum.Font.Gotham
+studsLbl.TextSize = 10
+studsLbl.TextColor3 = GRAY
+studsLbl.ZIndex = 7
+studsLbl.Parent = walkRow
+
+local studsBox = Instance.new("TextBox")
+studsBox.Name = "StudsBox"
+studsBox.Size = UDim2.fromOffset(34, 16)
+studsBox.Position = UDim2.fromOffset(48, 28)
+studsBox.BackgroundColor3 = INPUT
+studsBox.Text = "4"
+studsBox.Font = Enum.Font.GothamBold
+studsBox.TextSize = 11
+studsBox.TextColor3 = WHITE
+studsBox.TextXAlignment = Enum.TextXAlignment.Center
+studsBox.ClearTextOnFocus = false
+studsBox.ZIndex = 7
+studsBox.Parent = walkRow
+corner(studsBox, 3)
+
+local delayLbl = Instance.new("TextLabel")
+delayLbl.BackgroundTransparency = 1
+delayLbl.Position = UDim2.fromOffset(96, 28)
+delayLbl.Size = UDim2.fromOffset(36, 16)
+delayLbl.Text = "Time"
+delayLbl.Font = Enum.Font.Gotham
+delayLbl.TextSize = 10
+delayLbl.TextColor3 = GRAY
+delayLbl.ZIndex = 7
+delayLbl.Parent = walkRow
+
+local delayBox = Instance.new("TextBox")
+delayBox.Name = "DelayBox"
+delayBox.Size = UDim2.fromOffset(40, 16)
+delayBox.Position = UDim2.fromOffset(134, 28)
+delayBox.BackgroundColor3 = INPUT
+delayBox.Text = "0.1"
+delayBox.Font = Enum.Font.GothamBold
+delayBox.TextSize = 11
+delayBox.TextColor3 = WHITE
+delayBox.TextXAlignment = Enum.TextXAlignment.Center
+delayBox.ClearTextOnFocus = false
+delayBox.ZIndex = 7
+delayBox.Parent = walkRow
+corner(delayBox, 3)
+
+thinLine(content, 200)
+
+local stealRow = Instance.new("Frame")
+stealRow.Name = "StealRow"
+stealRow.Size = UDim2.new(1, -24, 0, 30)
+stealRow.Position = UDim2.fromOffset(12, 206)
+stealRow.BackgroundColor3 = PANEL
+stealRow.BorderSizePixel = 0
+stealRow.ZIndex = 6
+stealRow.Parent = content
+corner(stealRow, 8)
+
+local stealTitle = Instance.new("TextLabel")
+stealTitle.BackgroundTransparency = 1
+stealTitle.Position = UDim2.fromOffset(10, 0)
+stealTitle.Size = UDim2.fromOffset(90, 30)
+stealTitle.Text = "AUTO STEAL"
+stealTitle.Font = Enum.Font.GothamBold
+stealTitle.TextSize = 11
+stealTitle.TextColor3 = GRAY
+stealTitle.TextXAlignment = Enum.TextXAlignment.Left
+stealTitle.ZIndex = 7
+stealTitle.Parent = stealRow
+
+local StealBtn = Instance.new("TextButton")
+StealBtn.Name = "StealBtn"
+StealBtn.Size = UDim2.fromOffset(44, 16)
+StealBtn.Position = UDim2.new(1, -54, 0, 7)
+StealBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 56)
+StealBtn.Text = "OFF"
+StealBtn.Font = Enum.Font.GothamBold
+StealBtn.TextSize = 10
+StealBtn.TextColor3 = WHITE
+StealBtn.AutoButtonColor = false
+StealBtn.ZIndex = 7
+StealBtn.Parent = stealRow
+corner(StealBtn, 4)
+
+local miniFrame = Instance.new("Frame")
+miniFrame.Name = "Mini"
+miniFrame.Size = UDim2.new(1, 0, 1, 0)
+miniFrame.Position = UDim2.fromOffset(0, 0)
+miniFrame.BackgroundTransparency = 1
+miniFrame.Visible = false
+miniFrame.ZIndex = 25
+miniFrame.Parent = Main
+
+local miniTitle = Instance.new("TextLabel")
+miniTitle.BackgroundTransparency = 1
+miniTitle.Position = UDim2.fromOffset(14, 6)
+miniTitle.Size = UDim2.fromOffset(140, 18)
+miniTitle.Text = "Dragon Hub"
+miniTitle.Font = Enum.Font.GothamBold
+miniTitle.TextSize = 13
+miniTitle.TextColor3 = WHITE
+miniTitle.TextXAlignment = Enum.TextXAlignment.Left
+miniTitle.ZIndex = 26
+miniTitle.Parent = miniFrame
+
+local miniArrow = Instance.new("TextButton")
+miniArrow.Name = "ExpandBtn"
+miniArrow.Size = UDim2.fromOffset(22, 22)
+miniArrow.Position = UDim2.new(1, -30, 0, 6)
+miniArrow.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+miniArrow.Text = "▼"
+miniArrow.Font = Enum.Font.GothamBold
+miniArrow.TextSize = 10
+miniArrow.TextColor3 = GRAY
+miniArrow.AutoButtonColor = false
+miniArrow.ZIndex = 26
+miniArrow.Parent = miniFrame
+corner(miniArrow, 6)
+stroke(miniArrow, Color3.fromRGB(55, 55, 65), 1, 0.35)
+
+local miniKeyLbl = Instance.new("TextLabel")
+miniKeyLbl.Name = "MiniKey"
+miniKeyLbl.BackgroundTransparency = 1
+miniKeyLbl.Position = UDim2.fromOffset(14, 36)
+miniKeyLbl.Size = UDim2.fromOffset(90, 26)
+miniKeyLbl.Text = "LT"
+miniKeyLbl.Font = Enum.Font.GothamBold
+miniKeyLbl.TextSize = 12
+miniKeyLbl.TextColor3 = GRAY
+miniKeyLbl.TextXAlignment = Enum.TextXAlignment.Left
+miniKeyLbl.TextYAlignment = Enum.TextYAlignment.Center
+miniKeyLbl.ZIndex = 26
+miniKeyLbl.Parent = miniFrame
+
+local miniActivate = Instance.new("TextButton")
+miniActivate.Name = "MiniActivate"
+miniActivate.Size = UDim2.fromOffset(96, 26)
+miniActivate.Position = UDim2.new(1, -110, 0, 36)
+miniActivate.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+miniActivate.Text = "ACTIVATE"
+miniActivate.Font = Enum.Font.GothamBold
+miniActivate.TextSize = 11
+miniActivate.TextColor3 = WHITE
+miniActivate.AutoButtonColor = false
+miniActivate.ZIndex = 26
+miniActivate.Parent = miniFrame
+corner(miniActivate, 7)
+stroke(miniActivate, Color3.fromRGB(55, 55, 65), 1, 0.25)
+
+local LAG_CONFIG = {
+    Intensity  = 10000,
+    BurstCount = 3,
+    Delay      = 0.01,
+}
+
+local stopWalk
+
+local function formatPower(v)
+    return tostring(math.floor(v))
+end
+
+local function parsePower(s)
+    s = tostring(s):upper():gsub("%s", "")
+    local k = s:match("^(%d+%.?%d*)K$")
+    if k then return math.floor(tonumber(k) * 1000) end
+    return tonumber(s) and math.floor(tonumber(s)) or nil
+end
+
+local function clampPower(v)
+    return v and math.clamp(v, 1000, 150000) or intensity
+end
+
+local function stopLagging()
+    if not lagging then return end
+    lagging = false
+    runToken += 1
+    if lagThread then
+        pcall(task.cancel, lagThread)
+        lagThread = nil
+    end
+    if walking then stopWalk() end
+
+    actLbl.Text = "ACTIVATE"
+    actDot.BackgroundColor3 = RED
+    ActivateBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+    miniActivate.Text = "ACTIVATE"
+    miniActivate.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+    powerPct.Text = "0%"
+    print("[DragonPacket] STOPPED")
+end
+
+local function startLagging()
+    if lagging then return end
+
+    local parsedPow = parsePower(PowerBox.Text)
+    intensity = clampPower(parsedPow or LAG_CONFIG.Intensity)
+    PowerBox.Text = formatPower(intensity)
+
+    if not Event then
+        warn("[DragonPacket] Remote not ready – wait a second and press again")
+        return
+    end
+
+    lagging  = true
+    runToken = runToken + 1
+    runClock = os.clock()
+    local token = runToken
+
+    actLbl.Text = "DEACTIVATE"
+    actDot.BackgroundColor3 = GREEN
+    ActivateBtn.BackgroundColor3 = Color3.fromRGB(30, 50, 36)
+    miniActivate.Text = "DEACTIVATE"
+    miniActivate.BackgroundColor3 = Color3.fromRGB(30, 50, 36)
+
+    local payload = table.create(intensity, function() end)
+
+    lagThread = task.spawn(function()
+        while lagging and token == runToken do
+            for _ = 1, LAG_CONFIG.BurstCount do
+                pcall(function()
+                    Event:FireServer(payload)
+                end)
+            end
+            task.wait(LAG_CONFIG.Delay)
+        end
+    end)
+
+    print(("[DragonPacket] STARTED | intensity=%d"):format(intensity))
+
+    task.spawn(function()
+        while lagging and token == runToken do
+            if timeLimit > 0 then
+                local left = timeLimit - (os.clock() - runClock)
+                if left <= 0 then
+                    if lagging and token == runToken then stopLagging() end
+                    break
+                end
+                actLbl.Text = string.format("STOP  %.1fs", left)
+                miniActivate.Text = string.format("%.1fs", left)
+                task.wait(0.08)
+            else
+                actLbl.Text = "DEACTIVATE"
+                miniActivate.Text = "DEACTIVATE"
+                task.wait(0.25)
+            end
+        end
+    end)
+end
+
+local function startWalk()
+    walking = true
+    WalkBtn.Text = "ON"
+    WalkBtn.BackgroundColor3 = GREEN
+
+    walkThread = task.spawn(function()
+        while walking do
+            local studs = tonumber(studsBox.Text) or 4
+            local delay = tonumber(delayBox.Text) or 0.1
+            if delay < 0.01 then delay = 0.01 end
+
+            local char = LP.Character
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            local hum  = char and char:FindFirstChildOfClass("Humanoid")
+
+            if hrp and hum then
+                local dir = hum.MoveDirection
+                if dir.Magnitude > 0.05 then
+                    hrp.CFrame = hrp.CFrame + dir.Unit * studs
+                end
+            end
+            task.wait(delay)
+        end
+    end)
+end
+
+stopWalk = function()
+    walking = false
+    WalkBtn.Text = "OFF"
+    WalkBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 56)
+    if walkThread then
+        pcall(task.cancel, walkThread)
+        walkThread = nil
+    end
+end
+
+WalkBtn.MouseButton1Click:Connect(function()
+    if walking then
+        stopWalk()
+    else
+        startWalk()
+    end
+end)
+
+local function doActivate()
+    if clickLock then return end
+    clickLock = true
+    if lagging then
+        stopLagging()
+    else
+        startLagging()
+    end
+    task.delay(0.12, function() clickLock = false end)
+end
+
+ActivateBtn.MouseButton1Click:Connect(doActivate)
+miniActivate.MouseButton1Click:Connect(doActivate)
+
+StealBtn.MouseButton1Click:Connect(function()
+    autoStealOn = not autoStealOn
+    Steal.AutoStealEnabled = autoStealOn
+    if autoStealOn then
+        StealBtn.Text = "ON"
+        StealBtn.BackgroundColor3 = GREEN
+        startAutoSteal()
+        print("[DragonPacket] Auto Steal ON")
+    else
+        StealBtn.Text = "OFF"
+        StealBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 56)
+        stopAutoSteal()
+        print("[DragonPacket] Auto Steal OFF")
+    end
+end)
+
+powerMinus.MouseButton1Click:Connect(function()
+    intensity = clampPower(intensity - 500)
+    PowerBox.Text = formatPower(intensity)
+end)
+powerPlus.MouseButton1Click:Connect(function()
+    intensity = clampPower(intensity + 500)
+    PowerBox.Text = formatPower(intensity)
+end)
+PowerBox.FocusLost:Connect(function()
+    intensity = clampPower(parsePower(PowerBox.Text))
+    PowerBox.Text = formatPower(intensity)
+end)
+
+KeyBtn.MouseButton1Click:Connect(function()
+    listeningForKey = true
+    KeyBtn.Text = "..."
+    KeyBtn.TextColor3 = Color3.fromRGB(255, 200, 50)
+end)
+
+UIS.InputBegan:Connect(function(input, gpe)
+    if listeningForKey then
+        if input.UserInputType == Enum.UserInputType.Keyboard then
+            listeningForKey = false
+            toggleKeyName = input.KeyCode.Name
+            local ok, key = pcall(function() return Enum.KeyCode[toggleKeyName] end)
+            toggleKey = (ok and key) or Enum.KeyCode.LeftControl
+            KeyBtn.Text = toggleKeyName
+            KeyBtn.TextColor3 = WHITE
+            miniKeyLbl.Text = toggleKeyName
+        end
+        return
+    end
+    if gpe then return end
+    if input.KeyCode == toggleKey then
+        doActivate()
+    end
+end)
+
+local function setMini(toMini)
+    if isAnimating then return end
+    if isCollapsed == toMini then return end
+    isAnimating = true
+    isCollapsed = toMini
+
+    local info = TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+    if toMini then
+        content.Visible = false
+        titleLbl.Visible = false
+        helloLbl.Visible = false
+        minBtn.Visible = false
+        closeBtn.Visible = false
+
+        miniKeyLbl.Text = toggleKeyName
+        miniActivate.Text = lagging and "DEACTIVATE" or "ACTIVATE"
+        miniActivate.BackgroundColor3 = lagging and Color3.fromRGB(30, 50, 36) or Color3.fromRGB(36, 36, 44)
+        miniFrame.Visible = true
+
+        local tw = TweenService:Create(Main, info, {
+            Size = UDim2.fromOffset(W, H_MINI)
+        })
+        tw:Play()
+        tw.Completed:Wait()
+        isAnimating = false
+    else
+        titleLbl.Visible = true
+        helloLbl.Visible = true
+        minBtn.Visible = true
+        closeBtn.Visible = true
+        miniFrame.Visible = false
+
+        local tw = TweenService:Create(Main, info, {
+            Size = UDim2.fromOffset(W, H_FULL)
+        })
+        tw:Play()
+        tw.Completed:Connect(function()
+            content.Visible = true
+            isAnimating = false
+        end)
+    end
+end
+
+minBtn.MouseButton1Click:Connect(function()
+    setMini(true)
+end)
+miniArrow.MouseButton1Click:Connect(function()
+    setMini(false)
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    stopLagging()
+    stopAutoSteal()
+    stopWalk()
+    gui:Destroy()
+end)
+
+local dragging, dragStart, startPos
+
+local function onDragBegan(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = Main.Position
+    end
+end
+
+header.InputBegan:Connect(onDragBegan)
+Main.InputBegan:Connect(onDragBegan)
+miniFrame.InputBegan:Connect(onDragBegan)
+
+UIS.InputChanged:Connect(function(input)
+    if not dragging then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        local d = input.Position - dragStart
+        Main.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + d.X,
+            startPos.Y.Scale, startPos.Y.Offset + d.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
